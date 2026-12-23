@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>StreetWise Live 3D — Port Moody &amp; Tri-Cities</title>
+  <meta name="description" content="Playable WebGL 3D Crazy Taxi and city-learning driving simulator powered by real OpenStreetMap roads, 3D buildings, and terrain — starting in Port Moody and the Tri-Cities." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1120'/%3E%3Crect x='12' y='24' width='40' height='22' rx='6' fill='%23facc15'/%3E%3Crect x='20' y='15' width='24' height='12' rx='4' fill='%23fef08a'/%3E%3Ccircle cx='22' cy='46' r='5' fill='%231e293b'/%3E%3Ccircle cx='42' cy='46' r='5' fill='%231e293b'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.2.0/dist/maplibre-gl.css" />
+  <link rel="stylesheet" href="./styles.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main id="stage">
+    <!-- Real WebGL MapLibre GL + Three.js 3D World -->
+    <div id="map" aria-label="3D Real-World Map"></div>
+
+    <!-- Transparent Mobile Gesture Surface (captures swipes cleanly without fighting MapLibre drag) -->
+    <canvas id="overlay-hud" aria-label="Driving HUD Overlay"></canvas>
+
+    <!-- Loading / OSM Sync Pill -->
+    <div id="osm-pill" class="osm-pill">Loading real OpenStreetMap roads...</div>
+
+    <!-- Minimal Floating Glass Top HUD -->
+    <header class="top-hud">
+      <div class="top-pill">
+        <div class="street-col">
+          <div class="street-line">
+            <span id="h-card" class="compass-pill">E</span>
+            <h1 id="h-street" class="street-name">St Johns St</h1>
+            <span id="h-oneway" class="oneway-tag hidden">1-WAY →</span>
+          </div>
+          <div id="h-cross" class="street-sub">Port Moody · Loading streets...</div>
+        </div>
+        <div class="metrics">
+          <div class="metric"><span class="m-lbl">Cash</span><span id="h-cash" class="m-val cash">$0</span></div>
+          <div class="metric"><span class="m-lbl">Fares</span><span id="h-fares" class="m-val">0</span></div>
+        </div>
+      </div>
+
+      <div class="mission-row">
+        <button id="mission-tap" class="mission-pill" type="button">
+          <div id="h-status" class="ms-t">StreetWise Live 3D</div>
+          <div id="h-hint" class="ms-s">Tap here for 3.5s GPS route peek</div>
+        </button>
+        <button id="b-robot" class="icon-btn" type="button">Auto</button>
+        <button id="b-mods" class="icon-btn accent" type="button">Mods</button>
+      </div>
+
+      <button id="turn-pill" class="turn-pill hidden" type="button"></button>
+    </header>
+
+    <div id="toasts" aria-live="polite"></div>
+    <div id="gesture-hint">Swipe L/R to switch lane or auto-turn · Pull back to stop / reverse</div>
+
+    <!-- Bottom HUD: Real GPS Street Minimap + Speed & Mobile Action Pills -->
+    <section class="bottom-hud" aria-label="Driving Controls">
+      <div id="radar-tap" class="radar-wrap" role="button" tabindex="0" aria-label="Expand GPS Map">
+        <canvas id="radar" width="240" height="240"></canvas>
+        <div id="radar-zoom" class="radar-zoom-tag">⤢ MAP</div>
+        <div id="h-mastery" class="radar-badge">0/0</div>
+      </div>
+
+      <div class="drive-cluster">
+        <button id="speed-tap" class="speed-readout" type="button" title="Tap to switch camera angle">
+          <div>
+            <span id="h-gear" class="gear-r hidden">R</span>
+            <span id="h-spd" class="spd-num">0</span>
+            <span id="h-unit" class="spd-unit">km/h</span>
+          </div>
+          <div id="h-veh" class="veh-lbl">Crazy Yellow Cab · Port Moody</div>
+        </button>
+        <div class="action-pills">
+          <button id="ctl-brake" class="pill-ctl brake" type="button">STOP/R</button>
+          <button id="ctl-drift" class="pill-ctl" type="button">DRIFT</button>
+          <button id="ctl-boost" class="pill-ctl boost" type="button">BOOST</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide-Up Mod Workbench Bottom Sheet -->
+    <aside id="sheet" aria-label="Mod Workbench">
+      <div class="sheet-grab"></div>
+      <div class="sheet-head">
+        <div>
+          <div class="sheet-title">Mod Workbench</div>
+          <div class="sheet-sub">Real OpenStreetMap cities, 3D styles, vehicles &amp; live JSON mods</div>
+        </div>
+        <button id="b-close" class="icon-btn sm" type="button">Done</button>
+      </div>
+
+      <div class="sheet-body">
+        <section>
+          <div class="sec-h">Driving Assists &amp; 3D World</div>
+          <div class="chip-grid">
+            <button id="opt-lane" class="mod-opt sel" type="button">
+              <div class="mo-t"><span>Lane Guard Rails</span><span id="lbl-lane" class="tag-on">ON</span></div>
+              <div class="mo-s">Follows real OSM curves &amp; 1-swipe turns</div>
+            </button>
+            <button id="opt-auto" class="mod-opt sel" type="button">
+              <div class="mo-t"><span>Auto-Cruise</span><span id="lbl-auto" class="tag-on">ON</span></div>
+              <div class="mo-s">Smooth cruise; pull back to stop/reverse</div>
+            </button>
+            <button id="opt-terrain" class="mod-opt sel" type="button">
+              <div class="mo-t"><span>3D Hills &amp; Terrain</span><span id="lbl-terrain" class="tag-on">ON</span></div>
+              <div class="mo-s">Real BC elevation (Coast Mtns &amp; Clarke Hill)</div>
+            </button>
+            <button id="opt-cam" class="mod-opt" type="button">
+              <div class="mo-t"><span>Camera Angle</span><span id="lbl-cam" class="tag-sky">Chase</span></div>
+              <div class="mo-s">Tap here or speed card: Chase / Hood / Aerial</div>
+            </button>
+          </div>
+        </section>
+
+        <section>
+          <div class="sec-h">Real-World Cities (Tri-Cities &amp; Beyond)</div>
+          <div id="l-cities" class="chip-grid"></div>
+          <form id="place-form" class="place-row">
+            <input id="place-input" type="text" placeholder="Drive anywhere: e.g. Burnaby, Kitsilano, Kelowna..." autocomplete="off" />
+            <button id="b-go-place" class="icon-btn accent sm" type="submit">Go</button>
+          </form>
+          <div id="place-msg" class="place-msg"></div>
+        </section>
+
+        <section>
+          <div class="sec-h">Map Style &amp; Lighting</div>
+          <div id="l-themes" class="chip-grid"></div>
+        </section>
+
+        <section>
+          <div class="sec-h">Game Mode</div>
+          <div id="l-modes" class="chip-grid one"></div>
+        </section>
+
+        <section>
+          <div class="sec-h">Vehicle / Mobility</div>
+          <div id="l-veh" class="chip-grid"></div>
+        </section>
+
+        <section>
+          <div class="sec-h">Stackable Behavior Mods</div>
+          <div id="l-beh" class="chip-grid one"></div>
+        </section>
+
+        <section>
+          <div class="sec-h">Live JSON Mod Injector</div>
+          <textarea id="mod-json" spellcheck="false"></textarea>
+          <div id="mod-err"></div>
+          <button id="b-inject" class="icon-btn accent full" type="button">Inject Custom Mod Live</button>
+        </section>
+      </div>
+    </aside>
+  </main>
+
+  <script src="https://unpkg.com/maplibre-gl@5.2.0/dist/maplibre-gl.js"></script>
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
