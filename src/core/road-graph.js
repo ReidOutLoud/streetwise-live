@@ -7,7 +7,7 @@ import { createGeoFrame, angleDiff, headingToCardinal } from './geo.js';
  * arbitrary intersection angles, legal A* routing, and smooth curve-following.
  */
 export class RoadGraph {
-  constructor({ id, name, originLat, originLon, nodes, ways, landmarks = [], source = 'seed' }) {
+  constructor({ id, name, originLat, originLon, nodes, ways, landmarks = [], buildings = [], water = [], parks = [], source = 'seed' }) {
     this.id = id;
     this.name = name;
     this.source = source;
@@ -16,13 +16,16 @@ export class RoadGraph {
     this.edges = [];
     this.uniqueRoads = [];
     this.landmarks = [];
+    this.buildings = [];
+    this.water = [];
+    this.parks = [];
     this.streetNames = new Set();
     this.bounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
 
-    this._build(nodes, ways, landmarks);
+    this._build(nodes, ways, landmarks, buildings, water, parks);
   }
 
-  _build(rawNodes, rawWays, rawLandmarks) {
+  _build(rawNodes, rawWays, rawLandmarks, rawBuildings = [], rawWater = [], rawParks = []) {
     // 1. Register nodes in local meter frame (+X = East, +Y = North)
     for (const n of rawNodes) {
       const local = this.geo.toLocal(n.lat, n.lon);
@@ -111,6 +114,45 @@ export class RoadGraph {
         street: nearest.streets[0] || lm.name,
         crossStreet: nearest.streets[1] || ''
       });
+    }
+
+    // 6. Project real OSM building footprints, water bodies, and parks into local meters
+    const projectPoly = (ring) => {
+      const pts = [];
+      for (const pt of ring || []) {
+        const loc = Array.isArray(pt) ? this.geo.toLocal(pt[0], pt[1]) : this.geo.toLocal(pt.lat, pt.lon);
+        pts.push([loc.x, loc.y]);
+      }
+      return pts;
+    };
+
+    for (const b of rawBuildings) {
+      const pts = projectPoly(b.ring || b.pts);
+      if (pts.length < 3) continue;
+      let cx = 0, cy = 0;
+      for (const p of pts) { cx += p[0]; cy += p[1]; }
+      cx /= pts.length;
+      cy /= pts.length;
+      this.buildings.push({
+        pts,
+        cx,
+        cy,
+        height: b.height || (b.levels ? b.levels * 3.6 : 9),
+        levels: b.levels || Math.max(1, Math.round((b.height || 9) / 3.6)),
+        style: b.style || 'brick',
+        name: b.name || '',
+        color: b.color || null
+      });
+    }
+
+    for (const w of rawWater) {
+      const pts = projectPoly(w.ring || w.pts);
+      if (pts.length >= 3) this.water.push({ pts, name: w.name || 'Water' });
+    }
+
+    for (const p of rawParks) {
+      const pts = projectPoly(p.ring || p.pts);
+      if (pts.length >= 3) this.parks.push({ pts, name: p.name || 'Park' });
     }
   }
 

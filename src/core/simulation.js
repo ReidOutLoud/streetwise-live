@@ -21,7 +21,7 @@ export class DrivingSimulation {
     this.robotOn = false;
     this.autoCruise = true;
     this.laneAssist = true;
-    this.terrainOn = false;
+    this.terrainOn = true;
 
     this.simTime = 0;
     this.tickCount = 0;

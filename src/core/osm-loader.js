@@ -6,11 +6,40 @@ const OVERPASS_MIRRORS = [
   'https://overpass.private.coffee/api/interpreter'
 ];
 
-const CACHE_PREFIX = 'sw_live_osm_v1_';
+const CACHE_PREFIX = 'sw_live_osm_v2_';
+
+function classifyBuildingStyle(tags = {}) {
+  const b = (tags.building || '').toLowerCase();
+  const a = (tags.amenity || '').toLowerCase();
+  const c = (tags.craft || '').toLowerCase();
+  const m = (tags['building:material'] || '').toLowerCase();
+  if (c === 'brewery' || b === 'industrial' || b === 'warehouse') return 'brewery';
+  if (m.includes('wood') || b === 'house' || b === 'detached' || b === 'residential') return 'wood';
+  if (b === 'apartments' || b === 'office' || b === 'hospital' || m.includes('glass') || m.includes('concrete')) return 'modern';
+  if (a === 'cafe' || tags.shop || b === 'retail' || b === 'commercial' || m.includes('brick')) return 'brick';
+  return 'wood';
+}
+
+function parseHeightMeters(tags = {}, fallbackLevels = 2) {
+  if (tags.height) {
+    const n = parseFloat(String(tags.height).replace(/[^\d.]/g, ''));
+    if (!Number.isNaN(n) && n >= 3 && n <= 160) return n;
+  }
+  if (tags['building:levels']) {
+    const lv = parseFloat(tags['building:levels']);
+    if (!Number.isNaN(lv) && lv >= 1 && lv <= 45) return lv * 3.65;
+  }
+  const b = (tags.building || '').toLowerCase();
+  if (b === 'apartments') return 15;
+  if (b === 'commercial' || b === 'retail') return 8.5;
+  if (b === 'industrial' || b === 'warehouse') return 7.5;
+  if (b === 'house' || b === 'detached') return 6.8;
+  return fallbackLevels * 3.65;
+}
 
 /**
- * High-accuracy real-GPS fallback road seeds so driving starts INSTANTLY
- * at t=0 before Overpass streams every neighborhood side street & POI.
+ * Real-GPS fallback seeds (with Burrard Inlet shoreline & Rocky Point Park for Port Moody)
+ * so 3D street driving starts at t=0 before Overpass streams full OSM building footprints.
  */
 function buildFallbackSeed(city) {
   if (city.id === 'port-moody') {
@@ -67,7 +96,52 @@ function buildFallbackSeed(city) {
       { name: 'Guildford Way', nodes: ['ioco_gld', 'gld_e'], width: 15, oneWay: 0, bikeLane: true },
       { name: 'Balmoral Dr', nodes: ['gld_e', 'bar_e'], width: 12, oneWay: 0 }
     ];
-    return new RoadGraph({ id: city.id, name: city.name, originLat: city.lat, originLon: city.lon, nodes, ways, landmarks: city.landmarks, source: 'seed' });
+    const water = [
+      {
+        name: 'Burrard Inlet',
+        ring: [
+          [49.2804, -122.8650],
+          [49.2803, -122.8515],
+          [49.2805, -122.8455],
+          [49.2808, -122.8380],
+          [49.2825, -122.8330],
+          [49.2930, -122.8325],
+          [49.2930, -122.8650]
+        ]
+      }
+    ];
+    const parks = [
+      {
+        name: 'Rocky Point Park',
+        ring: [
+          [49.2796, -122.8520],
+          [49.2797, -122.8450],
+          [49.2805, -122.8450],
+          [49.2804, -122.8520]
+        ]
+      },
+      {
+        name: 'Inlet Park',
+        ring: [
+          [49.2795, -122.8415],
+          [49.2795, -122.8350],
+          [49.2809, -122.8350],
+          [49.2809, -122.8415]
+        ]
+      }
+    ];
+    return new RoadGraph({
+      id: city.id,
+      name: city.name,
+      originLat: city.lat,
+      originLon: city.lon,
+      nodes,
+      ways,
+      landmarks: city.landmarks,
+      water,
+      parks,
+      source: 'seed'
+    });
   }
 
   // Generic local GPS fallback grid around any city center until live Overpass finishes
@@ -107,6 +181,9 @@ function parseOverpassJson(osmJson, city) {
   const rawNodes = new Map();
   const ways = [];
   const pois = [];
+  const buildings = [];
+  const water = [];
+  const parks = [];
 
   for (const el of osmJson.elements || []) {
     if (el.type === 'node') {
@@ -115,8 +192,14 @@ function parseOverpassJson(osmJson, city) {
       if (t && t.name && (t.amenity || t.tourism || t.craft || t.railway === 'station' || t.shop === 'mall' || t.leisure === 'park')) {
         pois.push(el);
       }
-    } else if (el.type === 'way' && el.tags && el.tags.highway && el.nodes && el.nodes.length >= 2) {
-      const t = el.tags;
+    }
+  }
+
+  for (const el of osmJson.elements || []) {
+    if (el.type !== 'way' || !el.tags || !el.nodes || el.nodes.length < 2) continue;
+    const t = el.tags;
+
+    if (t.highway) {
       const hw = t.highway;
       const isCycleway = hw === 'cycleway';
       const bikeLane = isCycleway || Boolean(t.cycleway && t.cycleway !== 'no');
@@ -134,6 +217,35 @@ function parseOverpassJson(osmJson, city) {
         bikeLane,
         isCycleway
       });
+    } else if (t.building && buildings.length < 700 && el.nodes.length >= 4) {
+      const ring = [];
+      for (const nid of el.nodes) {
+        const rn = rawNodes.get(nid);
+        if (rn) ring.push([rn.lat, rn.lon]);
+      }
+      if (ring.length >= 4) {
+        buildings.push({
+          ring,
+          height: parseHeightMeters(t, 2),
+          style: classifyBuildingStyle(t),
+          name: t.name || '',
+          color: t['building:colour'] || null
+        });
+      }
+    } else if ((t.natural === 'water' || t.waterway === 'riverbank') && water.length < 25 && el.nodes.length >= 4) {
+      const ring = [];
+      for (const nid of el.nodes) {
+        const rn = rawNodes.get(nid);
+        if (rn) ring.push([rn.lat, rn.lon]);
+      }
+      if (ring.length >= 4) water.push({ ring, name: t.name || 'Water' });
+    } else if (t.leisure === 'park' && parks.length < 35 && el.nodes.length >= 4) {
+      const ring = [];
+      for (const nid of el.nodes) {
+        const rn = rawNodes.get(nid);
+        if (rn) ring.push([rn.lat, rn.lon]);
+      }
+      if (ring.length >= 4) parks.push({ ring, name: t.name || 'Park' });
     }
   }
 
@@ -147,7 +259,7 @@ function parseOverpassJson(osmJson, city) {
     if (rn) nodes.push({ id: rn.id, lat: rn.lat, lon: rn.lon });
   }
 
-  // Merge curated landmarks with live OSM POIs (breweries, cafes, stations, parks!)
+  // Merge curated landmarks with live OSM POIs (breweries, cafes, stations, parks)
   const landmarks = (city.landmarks || []).slice();
   const seenNames = new Set(landmarks.map((l) => l.name.toLowerCase()));
   for (const p of pois) {
@@ -165,6 +277,22 @@ function parseOverpassJson(osmJson, city) {
     });
   }
 
+  // Preserve Burrard Inlet waterfront polygon for Port Moody if Overpass clipped the huge coastal multipolygon
+  if (city.id === 'port-moody' && !water.length) {
+    water.push({
+      name: 'Burrard Inlet',
+      ring: [
+        [49.2804, -122.8650],
+        [49.2803, -122.8515],
+        [49.2805, -122.8455],
+        [49.2808, -122.8380],
+        [49.2825, -122.8330],
+        [49.2930, -122.8325],
+        [49.2930, -122.8650]
+      ]
+    });
+  }
+
   if (nodes.length < 15 || ways.length < 8) return null;
   return new RoadGraph({
     id: city.id,
@@ -174,12 +302,15 @@ function parseOverpassJson(osmJson, city) {
     nodes,
     ways,
     landmarks,
+    buildings,
+    water,
+    parks,
     source: 'osm-live'
   });
 }
 
 /**
- * Fetches live OpenStreetMap roads, one-way tags, and real POIs around `city`,
+ * Fetches live OpenStreetMap roads, 3D building footprints, parks, water, and POIs around `city`,
  * using localStorage caching + multi-mirror Overpass failover.
  */
 export async function fetchLiveOsmRoadGraph(city) {
@@ -193,10 +324,14 @@ export async function fetchLiveOsmRoadGraph(city) {
     }
   } catch (_) {}
 
-  const r = city.radius || 1200;
-  const query = `[out:json][timeout:18];
+  const r = city.radius || 1150;
+  const br = Math.min(680, Math.round(r * 0.58));
+  const query = `[out:json][timeout:20];
 (
   way["highway"~"^(trunk|primary|secondary|tertiary|unclassified|residential|living_street|cycleway)$"](around:${r},${city.lat},${city.lon});
+  way["building"](around:${br},${city.lat},${city.lon});
+  way["leisure"="park"](around:${r},${city.lat},${city.lon});
+  way["natural"="water"](around:${r},${city.lat},${city.lon});
   node["name"]["craft"="brewery"](around:${r},${city.lat},${city.lon});
   node["name"]["railway"="station"](around:${r},${city.lat},${city.lon});
   node["name"]["amenity"~"^(cafe|library|hospital|cinema|theatre|marketplace|community_centre|townhall)$"](around:${r},${city.lat},${city.lon});
@@ -209,7 +344,7 @@ out skel qt;`;
   for (const url of OVERPASS_MIRRORS) {
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 14000);
+      const timer = setTimeout(() => ctrl.abort(), 16000);
       const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -251,8 +386,8 @@ export async function geocodePlace(query) {
     lon,
     spawnLat: lat,
     spawnLon: lon,
-    spawnHeadingDeg: 0,
-    radius: 1100,
+    spawnHeadingDeg: 90,
+    radius: 1050,
     metric: !isUS,
     landmarks: []
   };

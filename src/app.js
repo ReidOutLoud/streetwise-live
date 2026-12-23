@@ -2,13 +2,13 @@ import { EventBus } from './core/event-bus.js';
 import { angleDiff } from './core/geo.js';
 import { createSeedRoadGraph, fetchLiveOsmRoadGraph, geocodePlace } from './core/osm-loader.js';
 import { DrivingSimulation } from './core/simulation.js';
-import { MapLibre3DScene } from './renderer/maplibre-scene.js';
+import { ThreeStreetScene } from './renderer/three-street-scene.js';
 import { GpsMinimap } from './renderer/minimap.js';
 import { CITIES, VEHICLES, MODES, THEMES, BEHAVIORS, SAMPLE_MOD } from './mods/catalog.js';
 
 const bus = new EventBus();
 const sim = new DrivingSimulation(bus);
-const scene3D = new MapLibre3DScene('map', sim);
+const scene3D = new ThreeStreetScene('map', sim);
 const minimap = new GpsMinimap(
   document.getElementById('radar'),
   document.getElementById('radar-tap'),
@@ -407,7 +407,7 @@ document.getElementById('turn-pill').onclick = () => {
 };
 document.getElementById('opt-lane').onclick = () => { sim.laneAssist = !sim.laneAssist; syncBtns(); sim.toast(`Lane Guard Rails: ${sim.laneAssist ? 'ON' : 'OFF'}`); };
 document.getElementById('opt-auto').onclick = () => { sim.autoCruise = !sim.autoCruise; syncBtns(); };
-document.getElementById('opt-terrain').onclick = () => { scene3D.setTerrainEnabled(!sim.terrainOn); syncBtns(); sim.toast(`3D Hills: ${sim.terrainOn ? 'ON' : 'OFF'}`); };
+document.getElementById('opt-terrain').onclick = () => { scene3D.setTerrainEnabled(!sim.terrainOn); syncBtns(); sim.toast(`3D Sun Shadows: ${sim.terrainOn ? 'ON' : 'OFF'}`); };
 document.getElementById('opt-cam').onclick = cycleCam;
 
 // "Drive Anywhere" live Nominatim teleport
