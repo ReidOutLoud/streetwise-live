@@ -1059,7 +1059,7 @@ export class ThreeStreetScene {
     };
 
     for (const s of roadSegs) {
-      if (infillCount > 240 || s.len < 24) continue;
+      if (infillCount > 420 || s.len < 8) continue;
       const fx = (s.bx - s.ax) / s.len;
       const fy = (s.by - s.ay) / s.len;
       const rx = Math.cos(s.hdg);
@@ -1068,9 +1068,11 @@ export class ThreeStreetScene {
       const isBrewers = /murray/i.test(s.name);
       const isMain = /st johns|clarke|ioco|pinetree|shaughnessy|robson|barnet|guildford/i.test(s.name);
 
-      for (let d = 18; d < s.len - 18; d += 21) {
+      const startD = s.len >= 32 ? 16 : s.len * 0.5;
+      const endD = s.len >= 32 ? s.len - 16 : s.len * 0.51;
+      for (let d = startD; d <= endD; d += 20) {
         for (const side of [-1, 1]) {
-          if (infillCount > 240) break;
+          if (infillCount > 420) break;
           const bw = 13 + rnd() * 6;
           const bd = 11 + rnd() * 5;
           const off = s.w * 0.5 + 3.4 + bd * 0.5;
@@ -1463,5 +1465,16 @@ export class ThreeStreetScene {
     this.sunLight.target.updateMatrixWorld();
 
     this.renderer.render(this.scene, this.camera);
+  }
+
+  destroy() {
+    window.removeEventListener('resize', this._onResize);
+    this._clearGroup(this.worldGroup);
+    this._clearGroup(this.dynamicGroup);
+    this._clearGroup(this.routeGroup);
+    this.renderer.dispose();
+    if (this.renderer.domElement && this.renderer.domElement.parentNode) {
+      this.renderer.domElement.parentNode.removeChild(this.renderer.domElement);
+    }
   }
 }

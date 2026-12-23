@@ -313,25 +313,26 @@ export class DrivingSimulation {
     }
   }
 
-  /** Returns live legal A* best-route points (in local meters & lngLat) for 3D map & GPS minimap */
+  /** Returns live legal A* best-route points (strictly following real streets, never cutting across grass) */
   getNavRoute() {
     if (!this.graph || !this.session.target || !this.session.showArrow) return [];
     const sn = this.graph.findNearestNode(this.player.x, this.player.y, this.veh.mode) || this.graph.findNearestNode(this.player.x, this.player.y);
     const gn = this.graph.findNearestNode(this.session.target.x, this.session.target.y, this.veh.mode) || this.graph.findNearestNode(this.session.target.x, this.session.target.y);
     if (!sn || !gn) return [];
-    const key = `${this.graph.id}|${this.graph.source}|${this.veh.mode}|${sn.id}|${gn.id}|${Math.round(this.session.target.x)}_${Math.round(this.session.target.y)}`;
+    const key = `${this.graph.id}|${this.graph.source}|${this.veh.mode}|${sn.id}|${gn.id}`;
     if (this.navCache.key !== key) {
       let path = this.graph.findPath(sn.id, gn.id, this.veh.mode);
       if (!path) path = this.graph.findPath(sn.id, gn.id, 'bike');
+      if (!path) path = this.graph.findPathUndirected(sn.id, gn.id);
       this.navCache.key = key;
-      this.navCache.pts = path ? path.map((n) => ({ x: n.x, y: n.y, lngLat: [n.lon, n.lat] })) : [{ x: sn.x, y: sn.y, lngLat: [sn.lon, sn.lat] }, { x: gn.x, y: gn.y, lngLat: [gn.lon, gn.lat] }];
-      this.navCache.pts.push({ x: this.session.target.x, y: this.session.target.y, lngLat: this.session.target.lngLat });
+      this.navCache.pts = path ? path.map((n) => ({ x: n.x, y: n.y, lngLat: [n.lon, n.lat] })) : [];
     }
+    if (!this.navCache.pts.length) return [];
     const pts = this.navCache.pts.slice();
     if (pts.length >= 2) {
       const d01 = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
       const along = ((this.player.x - pts[0].x) * (pts[1].x - pts[0].x) + (this.player.y - pts[0].y) * (pts[1].y - pts[0].y)) / d01;
-      if (along > 4 && along < d01 + 12) pts.shift();
+      if (along > 3 && along < d01 + 10) pts.shift();
     }
     pts.unshift({ x: this.player.x, y: this.player.y, lngLat: [this.player.lng, this.player.lat] });
     return pts;

@@ -3,12 +3,18 @@ import { angleDiff } from './core/geo.js';
 import { createSeedRoadGraph, fetchLiveOsmRoadGraph, geocodePlace } from './core/osm-loader.js';
 import { DrivingSimulation } from './core/simulation.js';
 import { ThreeStreetScene } from './renderer/three-street-scene.js';
+import { Photoreal3DScene } from './renderer/photoreal-3d-scene.js';
 import { GpsMinimap } from './renderer/minimap.js';
 import { CITIES, VEHICLES, MODES, THEMES, BEHAVIORS, SAMPLE_MOD } from './mods/catalog.js';
 
+const GOOGLE_KEY_STORAGE = 'sw_google_3dtiles_key';
+const RENDERER_MODE_STORAGE = 'sw_renderer_mode';
+
 const bus = new EventBus();
 const sim = new DrivingSimulation(bus);
-const scene3D = new ThreeStreetScene('map', sim);
+let scene3D = null;
+let rendererMode = 'stylized'; // 'photoreal' | 'stylized'
+
 const minimap = new GpsMinimap(
   document.getElementById('radar'),
   document.getElementById('radar-tap'),
@@ -239,7 +245,9 @@ function renderOverlayHud() {
     const relAng = angleDiff(tgtAng, sim.player.heading);
     const distM = Math.round(Math.hypot(sim.session.target.x - sim.player.x, sim.session.target.y - sim.player.y));
     const ax = W * 0.5;
-    const ay = ((sim.player.pendingTurn || sim.player.activeTurn) ? 168 : 136) + Math.sin(sim.simTime * 5) * 2.5;
+    const ctaVis = Boolean(prCta && !prCta.classList.contains('hidden'));
+    const turnVis = Boolean(sim.player.pendingTurn || sim.player.activeTurn);
+    const ay = 136 + (ctaVis ? 34 : 0) + (turnVis ? 34 : 0) + Math.sin(sim.simTime * 5) * 2.5;
     const isPick = sim.session.target.type === 'pickup';
     const isDrop = sim.session.target.type === 'dropoff';
     const aFill = isPick ? '#22c55e' : isDrop ? '#f59e0b' : '#38bdf8';
@@ -407,8 +415,126 @@ document.getElementById('turn-pill').onclick = () => {
 };
 document.getElementById('opt-lane').onclick = () => { sim.laneAssist = !sim.laneAssist; syncBtns(); sim.toast(`Lane Guard Rails: ${sim.laneAssist ? 'ON' : 'OFF'}`); };
 document.getElementById('opt-auto').onclick = () => { sim.autoCruise = !sim.autoCruise; syncBtns(); };
-document.getElementById('opt-terrain').onclick = () => { scene3D.setTerrainEnabled(!sim.terrainOn); syncBtns(); sim.toast(`3D Sun Shadows: ${sim.terrainOn ? 'ON' : 'OFF'}`); };
+document.getElementById('opt-terrain').onclick = () => { if (scene3D) scene3D.setTerrainEnabled(!sim.terrainOn); syncBtns(); sim.toast(`High 3D Detail: ${sim.terrainOn ? 'ON' : 'OFF'}`); };
 document.getElementById('opt-cam').onclick = cycleCam;
+
+// === GOOGLE PHOTOREALISTIC 3D TILES MANAGER (localStorage-only key, never committed) ===
+const prCta = document.getElementById('photoreal-cta');
+const prStatus = document.getElementById('pr-status');
+const prKeyInput = document.getElementById('pr-key-input');
+const prMsg = document.getElementById('pr-msg');
+const prToggleBtn = document.getElementById('b-pr-toggle');
+const prClearBtn = document.getElementById('b-pr-clear');
+
+function getSavedGoogleKey() {
+  try { return (localStorage.getItem(GOOGLE_KEY_STORAGE) || '').trim(); } catch (_) { return ''; }
+}
+
+function syncPhotorealUi(statusOverride, isError = false) {
+  const key = getSavedGoogleKey();
+  const hasKey = Boolean(key);
+  if (prKeyInput && document.activeElement !== prKeyInput) {
+    prKeyInput.value = key;
+  }
+  if (prCta) prCta.classList.toggle('hidden', hasKey && rendererMode === 'photoreal');
+  if (prToggleBtn) {
+    prToggleBtn.classList.toggle('hidden', !hasKey);
+    prToggleBtn.textContent = rendererMode === 'photoreal' ? 'Switch to Stylized 3D' : 'Switch to Google 3D Tiles';
+  }
+  if (prClearBtn) prClearBtn.classList.toggle('hidden', !hasKey);
+  if (prStatus) {
+    prStatus.classList.toggle('live', rendererMode === 'photoreal' && !isError);
+    prStatus.textContent =
+      statusOverride ||
+      (rendererMode === 'photoreal'
+        ? 'Mode: Google Photorealistic 3D Tiles (Real Port Moody buildings, trees & signs!)'
+        : 'Mode: Stylized 3D · Paste a Google Map Tiles API key below for real photographed 3D Port Moody.');
+  }
+}
+
+function mountRenderer(wantMode) {
+  const key = getSavedGoogleKey();
+  const nextMode = wantMode === 'photoreal' && key ? 'photoreal' : 'stylized';
+
+  if (scene3D && typeof scene3D.destroy === 'function') {
+    scene3D.destroy();
+  }
+  rendererMode = nextMode;
+  try { localStorage.setItem(RENDERER_MODE_STORAGE, nextMode); } catch (_) {}
+
+  if (nextMode === 'photoreal') {
+    syncPhotorealUi('Loading CesiumJS & Google Photorealistic 3D Tiles...');
+    setOsmStatus('Loading real Google Photorealistic 3D Tiles...');
+    scene3D = new Photoreal3DScene('map', sim, key, {
+      onReady: () => {
+        syncPhotorealUi('Mode: Google Photorealistic 3D Tiles LIVE');
+        setOsmStatus('Google Photorealistic 3D Tiles LIVE!', 2600);
+        sim.toast('Photorealistic 3D LIVE!', 'ok');
+      },
+      onError: (msg) => {
+        if (prMsg) {
+          prMsg.style.color = '#f87171';
+          prMsg.textContent = msg;
+        }
+        sim.toast('Google 3D Tiles key error — check Mods', 'warn');
+        mountRenderer('stylized');
+        syncPhotorealUi('Google 3D Tiles failed — switched back to Stylized 3D.', true);
+      }
+    });
+  } else {
+    scene3D = new ThreeStreetScene('map', sim);
+    if (sim.graph) scene3D.resetOrigin();
+    syncPhotorealUi();
+  }
+}
+
+if (prCta) {
+  prCta.onclick = () => {
+    toggleSheet(true);
+    if (prKeyInput) setTimeout(() => prKeyInput.focus(), 220);
+  };
+}
+
+document.getElementById('pr-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const key = (prKeyInput.value || '').trim();
+  if (!key) {
+    if (prMsg) {
+      prMsg.style.color = '#f87171';
+      prMsg.textContent = 'Paste your Google Maps Map Tiles API key first.';
+    }
+    return;
+  }
+  try { localStorage.setItem(GOOGLE_KEY_STORAGE, key); } catch (_) {}
+  if (prMsg) {
+    prMsg.style.color = '#4ade80';
+    prMsg.textContent = 'Key saved locally in this browser. Loading Google Photorealistic 3D Tiles...';
+  }
+  mountRenderer('photoreal');
+  toggleSheet(false);
+});
+
+if (prToggleBtn) {
+  prToggleBtn.onclick = () => {
+    mountRenderer(rendererMode === 'photoreal' ? 'stylized' : 'photoreal');
+    toggleSheet(false);
+  };
+}
+
+if (prClearBtn) {
+  prClearBtn.onclick = () => {
+    try {
+      localStorage.removeItem(GOOGLE_KEY_STORAGE);
+      localStorage.setItem(RENDERER_MODE_STORAGE, 'stylized');
+    } catch (_) {}
+    if (prKeyInput) prKeyInput.value = '';
+    if (prMsg) {
+      prMsg.style.color = '#38bdf8';
+      prMsg.textContent = 'Key cleared from this browser.';
+    }
+    mountRenderer('stylized');
+  };
+}
 
 // "Drive Anywhere" live Nominatim teleport
 document.getElementById('place-form').addEventListener('submit', async (e) => {
@@ -493,12 +619,15 @@ function syncHud() {
 }
 
 // === BOOT ===
+const savedPref = (() => { try { return localStorage.getItem(RENDERER_MODE_STORAGE); } catch (_) { return null; } })();
+mountRenderer(getSavedGoogleKey() && savedPref !== 'stylized' ? 'photoreal' : 'stylized');
 selectCity(CITIES[0]);
 syncBtns();
 
 let last = performance.now();
 let acc = 0;
 function loop(now) {
+  requestAnimationFrame(loop);
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   acc += dt;
@@ -506,10 +635,13 @@ function loop(now) {
     sim.step(1 / 60);
     acc -= 1 / 60;
   }
-  scene3D.syncFrame(dt);
+  try {
+    if (scene3D) scene3D.syncFrame(dt);
+  } catch (e) {
+    console.error('[Scene3D]', e);
+  }
   minimap.render(sim);
   renderOverlayHud();
   syncHud();
-  requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

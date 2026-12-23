@@ -6,7 +6,7 @@ const OVERPASS_MIRRORS = [
   'https://overpass.private.coffee/api/interpreter'
 ];
 
-const CACHE_PREFIX = 'sw_live_osm_v2_';
+const CACHE_PREFIX = 'sw_live_osm_v3_';
 
 function classifyBuildingStyle(tags = {}) {
   const b = (tags.building || '').toLowerCase();
@@ -217,19 +217,27 @@ function parseOverpassJson(osmJson, city) {
         bikeLane,
         isCycleway
       });
-    } else if (t.building && buildings.length < 700 && el.nodes.length >= 4) {
+    } else if (t.building && el.nodes.length >= 4) {
       const ring = [];
+      let sumLat = 0, sumLon = 0;
       for (const nid of el.nodes) {
         const rn = rawNodes.get(nid);
-        if (rn) ring.push([rn.lat, rn.lon]);
+        if (rn) {
+          ring.push([rn.lat, rn.lon]);
+          sumLat += rn.lat;
+          sumLon += rn.lon;
+        }
       }
       if (ring.length >= 4) {
+        const dLat = sumLat / ring.length - city.lat;
+        const dLon = sumLon / ring.length - city.lon;
         buildings.push({
           ring,
           height: parseHeightMeters(t, 2),
           style: classifyBuildingStyle(t),
           name: t.name || '',
-          color: t['building:colour'] || null
+          color: t['building:colour'] || null,
+          _distSq: dLat * dLat + dLon * dLon
         });
       }
     } else if ((t.natural === 'water' || t.waterway === 'riverbank') && water.length < 25 && el.nodes.length >= 4) {
@@ -294,6 +302,8 @@ function parseOverpassJson(osmJson, city) {
   }
 
   if (nodes.length < 15 || ways.length < 8) return null;
+  buildings.sort((a, b) => a._distSq - b._distSq);
+  const keptBuildings = buildings.slice(0, 2200);
   return new RoadGraph({
     id: city.id,
     name: city.name,
@@ -302,7 +312,7 @@ function parseOverpassJson(osmJson, city) {
     nodes,
     ways,
     landmarks,
-    buildings,
+    buildings: keptBuildings,
     water,
     parks,
     source: 'osm-live'
@@ -325,7 +335,7 @@ export async function fetchLiveOsmRoadGraph(city) {
   } catch (_) {}
 
   const r = city.radius || 1150;
-  const br = Math.min(680, Math.round(r * 0.58));
+  const br = Math.min(980, r);
   const query = `[out:json][timeout:20];
 (
   way["highway"~"^(trunk|primary|secondary|tertiary|unclassified|residential|living_street|cycleway)$"](around:${r},${city.lat},${city.lon});

@@ -53,6 +53,7 @@
       </div>
 
       <button id="turn-pill" class="turn-pill hidden" type="button"></button>
+      <button id="photoreal-cta" class="photoreal-cta hidden" type="button">📸 Enable Real Photorealistic 3D (Google Map Tiles Key)</button>
     </header>
 
     <div id="toasts" aria-live="polite"></div>
@@ -89,12 +90,26 @@
       <div class="sheet-head">
         <div>
           <div class="sheet-title">Mod Workbench</div>
-          <div class="sheet-sub">Real OpenStreetMap cities, 3D lighting, vehicles &amp; live JSON mods</div>
+          <div class="sheet-sub">Real Google Photorealistic 3D Tiles, OSM cities &amp; live mods</div>
         </div>
         <button id="b-close" class="icon-btn sm" type="button">Done</button>
       </div>
 
       <div class="sheet-body">
+        <section class="photoreal-card">
+          <div class="sec-h">Google Photorealistic 3D Tiles (Real Port Moody)</div>
+          <div id="pr-status" class="pr-status">Mode: Stylized 3D · Enter a Google Map Tiles API key for real photographed 3D buildings, trees &amp; signs.</div>
+          <form id="pr-form" class="place-row">
+            <input id="pr-key-input" type="password" placeholder="Paste Google Map Tiles API key..." autocomplete="off" spellcheck="false" />
+            <button id="b-pr-save" class="icon-btn accent sm" type="submit">Enable 3D</button>
+          </form>
+          <div class="pr-actions">
+            <button id="b-pr-toggle" class="icon-btn sm hidden" type="button">Switch to Stylized 3D</button>
+            <button id="b-pr-clear" class="icon-btn sm hidden" type="button">Clear Key</button>
+          </div>
+          <div id="pr-msg" class="place-msg">Saved only in this browser (localStorage) — never uploaded. Restrict key to <strong>Map Tiles API</strong> + <code>https://reidoutloud.github.io/*</code>.</div>
+        </section>
+
         <section>
           <div class="sec-h">Driving Assists &amp; 3D World</div>
           <div class="chip-grid">
@@ -107,8 +122,8 @@
               <div class="mo-s">Smooth cruise; pull back to stop/reverse</div>
             </button>
             <button id="opt-terrain" class="mod-opt sel" type="button">
-              <div class="mo-t"><span>3D Sun Shadows</span><span id="lbl-terrain" class="tag-on">ON</span></div>
-              <div class="mo-s">Dynamic shadows on buildings, trees &amp; cab</div>
+              <div class="mo-t"><span>High 3D Detail</span><span id="lbl-terrain" class="tag-on">ON</span></div>
+              <div class="mo-s">Ultra-sharp 3D Tiles LOD / sun shadows</div>
             </button>
             <button id="opt-cam" class="mod-opt" type="button">
               <div class="mo-t"><span>Camera Angle</span><span id="lbl-cam" class="tag-sky">Chase</span></div>

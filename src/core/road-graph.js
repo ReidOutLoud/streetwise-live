@@ -82,7 +82,53 @@ export class RoadGraph {
       this.uniqueRoads.push(canon);
     }
 
-    // 4. Prune isolated nodes and compute bounds
+    // 4. Keep ONLY the largest weakly-connected drivable road component (prevents disconnected
+    // driveways/parking lots from causing crow-flies routes across grass!)
+    const adj = new Map();
+    for (const r of this.uniqueRoads) {
+      if (!r.allowedModes.includes('drive')) continue;
+      if (!adj.has(r.from)) adj.set(r.from, []);
+      if (!adj.has(r.to)) adj.set(r.to, []);
+      adj.get(r.from).push(r.to);
+      adj.get(r.to).push(r.from);
+    }
+    const visited = new Set();
+    let bestComp = new Set();
+    for (const startId of adj.keys()) {
+      if (visited.has(startId)) continue;
+      const comp = new Set();
+      const q = [startId];
+      visited.add(startId);
+      comp.add(startId);
+      while (q.length) {
+        const cur = q.pop();
+        for (const nb of adj.get(cur) || []) {
+          if (!visited.has(nb)) {
+            visited.add(nb);
+            comp.add(nb);
+            q.push(nb);
+          }
+        }
+      }
+      if (comp.size > bestComp.size) bestComp = comp;
+    }
+    if (bestComp.size >= 6) {
+      this.edges = this.edges.filter((e) => bestComp.has(e.from) && bestComp.has(e.to));
+      this.uniqueRoads = this.uniqueRoads.filter((e) => bestComp.has(e.from) && bestComp.has(e.to));
+      this.streetNames.clear();
+      for (const e of this.edges) {
+        if (e.streetName) this.streetNames.add(e.streetName);
+      }
+      for (const [id, n] of this.nodes) {
+        if (!bestComp.has(id)) {
+          this.nodes.delete(id);
+        } else {
+          n.edgesOut = n.edgesOut.filter((e) => bestComp.has(e.to));
+        }
+      }
+    }
+
+    // 4b. Prune isolated nodes and compute bounds
     for (const [id, n] of this.nodes) {
       if (!n.edgesOut.length && !this.uniqueRoads.some((r) => r.from === id || r.to === id)) {
         this.nodes.delete(id);
@@ -485,6 +531,62 @@ export class RoadGraph {
           if (nn) {
             f.set(e.to, tg + Math.hypot(goal.x - nn.x, goal.y - nn.y));
             open.add(e.to);
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Undirected road-hugging A* fallback (follows real streets even if a 1-way dead-end blocks directed routing) */
+  findPathUndirected(startId, goalId) {
+    const start = this.nodes.get(startId);
+    const goal = this.nodes.get(goalId);
+    if (!start || !goal) return null;
+    if (startId === goalId) return [start];
+
+    if (!this._undirAdj) {
+      this._undirAdj = new Map();
+      for (const r of this.uniqueRoads) {
+        if (!this._undirAdj.has(r.from)) this._undirAdj.set(r.from, []);
+        if (!this._undirAdj.has(r.to)) this._undirAdj.set(r.to, []);
+        this._undirAdj.get(r.from).push({ to: r.to, len: r.len });
+        this._undirAdj.get(r.to).push({ to: r.from, len: r.len });
+      }
+    }
+
+    const open = new Set([startId]);
+    const came = new Map();
+    const g = new Map([[startId, 0]]);
+    const f = new Map([[startId, Math.hypot(goal.x - start.x, goal.y - start.y)]]);
+
+    while (open.size > 0) {
+      let cur = null;
+      let bestF = Infinity;
+      for (const id of open) {
+        const val = f.get(id);
+        if (val < bestF) { bestF = val; cur = id; }
+      }
+      if (cur === goalId) {
+        const out = [];
+        let k = cur;
+        while (k !== undefined) {
+          out.push(this.nodes.get(k));
+          k = came.get(k);
+        }
+        return out.reverse();
+      }
+      open.delete(cur);
+      const cg = g.get(cur);
+      for (const nb of this._undirAdj.get(cur) || []) {
+        const ng = cg + nb.len;
+        if (ng < (g.has(nb.to) ? g.get(nb.to) : Infinity)) {
+          came.set(nb.to, cur);
+          g.set(nb.to, ng);
+          const nn = this.nodes.get(nb.to);
+          if (nn) {
+            f.set(nb.to, ng + Math.hypot(goal.x - nn.x, goal.y - nn.y));
+            open.add(nb.to);
           }
         }
       }
